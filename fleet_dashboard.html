@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Industry 4.0 Fleet Control Tower</title>
+
+<!-- Libraries -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+
+<style>
+body {
+    margin: 0;
+    background: #F8FAFC;
+    font-family: 'Inter', sans-serif;
+    color: #0F172A;
+}
+
+header {
+    padding: 20px 40px;
+    background: white;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #E2E8F0;
+}
+
+header h1 {
+    font-size: 20px;
+    font-weight: 700;
+    color: #2563EB;
+}
+
+.container {
+    padding: 30px 40px;
+}
+
+.section {
+    background: white;
+    border-radius: 16px;
+    padding: 24px;
+    margin-bottom: 24px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.05);
+}
+
+.section h2 {
+    margin-bottom: 20px;
+    font-size: 18px;
+    font-weight: 600;
+    color: #2563EB;
+}
+
+.kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px,1fr));
+    gap: 20px;
+}
+
+.kpi-card {
+    background: #F1F5F9;
+    padding: 20px;
+    border-radius: 12px;
+    text-align: center;
+}
+
+.kpi-card h3 {
+    margin: 0;
+    font-size: 14px;
+    color: #64748B;
+}
+
+.kpi-card p {
+    margin: 10px 0 0;
+    font-size: 22px;
+    font-weight: 600;
+}
+
+.chart-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+}
+
+canvas {
+    max-height: 320px;
+}
+
+.alert-card {
+    display: flex;
+    justify-content: space-between;
+    padding: 14px 18px;
+    border-radius: 10px;
+    margin-bottom: 12px;
+    background: #FEF2F2;
+    border-left: 4px solid #DC2626;
+}
+
+#map {
+    height: 600px;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 1px solid #E2E8F0;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+<h1>🚛 Industry 4.0 Fleet Control Tower</h1>
+<input type="file" id="csvFile" accept=".csv">
+</header>
+
+<div class="container">
+
+<div class="section">
+<h2>Executive Overview</h2>
+<div class="kpi-grid">
+<div class="kpi-card"><h3>Total Active Trucks</h3><p id="kpiTrucks">0</p></div>
+<div class="kpi-card"><h3>Fleet Utilization %</h3><p id="kpiUtilization">0%</p></div>
+<div class="kpi-card"><h3>Cost per KM</h3><p id="kpiCostKM">0</p></div>
+<div class="kpi-card"><h3>Empty Trip Ratio</h3><p id="kpiEmpty">0%</p></div>
+<div class="kpi-card"><h3>High Risk Vehicles</h3><p id="kpiRisk">0</p></div>
+<div class="kpi-card"><h3>Total CO₂ Emission</h3><p id="kpiCO2">0</p></div>
+</div>
+</div>
+
+<div class="section">
+<h2>Operations Intelligence</h2>
+<div class="chart-grid">
+<canvas id="fuelChart"></canvas>
+<canvas id="co2Chart"></canvas>
+</div>
+</div>
+
+<div class="section">
+<h2>Operational Alerts</h2>
+<div class="alert-card">
+<span>High Risk Vehicles</span>
+<strong id="alertRisk">0</strong>
+</div>
+</div>
+
+<div class="section">
+<h2>Fleet Visibility Map</h2>
+<div id="map"></div>
+</div>
+
+</div>
+
+<script>
+let fuelChart, co2Chart, map;
+
+document.getElementById('csvFile').addEventListener('change', function(e) {
+    Papa.parse(e.target.files[0], {
+        header: true,
+        dynamicTyping: true,
+        complete: function(results) {
+            processData(results.data);
+        }
+    });
+});
+
+function processData(data) {
+
+    data = data.filter(row => row.Distance_KM);
+
+    let trucks = new Set();
+    let totalUtil = 0;
+    let totalCostKM = 0;
+    let emptyTrips = 0;
+    let highRisk = 0;
+    let totalCO2 = 0;
+
+    let fuelTrend = {};
+    let co2Trend = {};
+
+    data.forEach(row => {
+
+        trucks.add(row.Truck_ID);
+
+        totalUtil += (row.Driving_Hours / row.Total_Available_Hours) * 100;
+        totalCostKM += (row.Fuel_Cost_INR + row.Maintenance_Cost_INR) / row.Distance_KM;
+
+        if(row.Empty_Trip === "Yes") emptyTrips++;
+        if(row.Maintenance_Risk_Score > 70) highRisk++;
+
+        totalCO2 += row.CO2_Emission_KG;
+
+        if(!fuelTrend[row.Date]) {
+            fuelTrend[row.Date] = [];
+            co2Trend[row.Date] = [];
+        }
+
+        fuelTrend[row.Date].push(row.Fuel_Liters_Consumed / row.Distance_KM);
+        co2Trend[row.Date].push(row.CO2_Emission_KG);
+    });
+
+    document.getElementById("kpiTrucks").innerText = trucks.size;
+    document.getElementById("kpiUtilization").innerText = (totalUtil/data.length).toFixed(1) + "%";
+    document.getElementById("kpiCostKM").innerText = (totalCostKM/data.length).toFixed(2);
+    document.getElementById("kpiEmpty").innerText = ((emptyTrips/data.length)*100).toFixed(1) + "%";
+    document.getElementById("kpiRisk").innerText = highRisk;
+    document.getElementById("kpiCO2").innerText = totalCO2.toFixed(0);
+    document.getElementById("alertRisk").innerText = highRisk;
+
+    createCharts(fuelTrend, co2Trend);
+    createMap(data);
+}
+
+function createCharts(fuelTrend, co2Trend){
+    let labels = Object.keys(fuelTrend).sort();
+    let fuelValues = labels.map(d => average(fuelTrend[d]));
+    let co2Values = labels.map(d => average(co2Trend[d]));
+
+    if(fuelChart) fuelChart.destroy();
+    if(co2Chart) co2Chart.destroy();
+
+    fuelChart = new Chart(document.getElementById("fuelChart"), {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: 'Fuel Efficiency',
+                data: fuelValues,
+                borderColor: '#2563EB',
+                backgroundColor: 'rgba(37,99,235,0.1)',
+                fill: true,
+                tension: 0.4,
+                pointRadius: 0
+            }]
+        }
+    });
+
+    co2Chart = new Chart(document.getElementById("co2Chart"), {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: 'CO₂ Emission',
+                data: co2Values,
+                borderColor: '#16A34A',
+                backgroundColor: 'rgba(22,163,74,0.1)',
+                fill: true,
+                tension: 0.4,
+                pointRadius: 0
+            }]
+        }
+    });
+}
+
+function createMap(data){
+
+    if(map) map.remove();
+
+    map = L.map('map').setView([22.9734,78.6569],5);
+
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    data.slice(0,40).forEach(row => {
+
+        let originLat = 20 + Math.random()*10;
+        let originLng = 75 + Math.random()*10;
+
+        let destLat = 20 + Math.random()*10;
+        let destLng = 75 + Math.random()*10;
+
+        let line = L.polyline([[originLat,originLng],[destLat,destLng]],{
+            color:'#2563EB',
+            weight:2,
+            opacity:0.6,
+            dashArray: '5,10'
+        }).addTo(map);
+
+        let marker = L.circleMarker([originLat,originLng],{
+            radius:6,
+            color:'#2563EB',
+            fillColor:'#60A5FA',
+            fillOpacity:0.9
+        }).addTo(map);
+
+        animateMarker(originLat, originLng, destLat, destLng);
+    });
+}
+
+function animateMarker(lat1,lng1,lat2,lng2){
+    let progress = 0;
+    let marker = L.circleMarker([lat1,lng1],{
+        radius:5,
+        color:'#16A34A',
+        fillColor:'#22C55E',
+        fillOpacity:1
+    }).addTo(map);
+
+    let interval = setInterval(()=>{
+        progress += 0.02;
+        if(progress >=1){
+            clearInterval(interval);
+            return;
+        }
+        let lat = lat1 + (lat2-lat1)*progress;
+        let lng = lng1 + (lng2-lng1)*progress;
+        marker.setLatLng([lat,lng]);
+    },50);
+}
+
+function average(arr){
+    return arr.reduce((a,b)=>a+b,0)/arr.length;
+}
+</script>
+
+</body>
+</html>
